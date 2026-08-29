@@ -592,8 +592,7 @@ describe("gateway e2e", () => {
       const { baseUrl: openaiBaseUrl, restore } = installOpenAiResponsesMock();
       const { envSnapshot, tempHome, workspaceDir } = await setupGatewayTempHome({
         prefix: "openclaw-gw-mock-home-",
-        // Agent admission needs the prepared runtime published by normal startup.
-        minimalGateway: false,
+        minimalGateway: true,
       });
 
       const token = nextGatewayId("test-token");
