@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GatewayProtocolClient, type GatewayProtocolSocketHandlers } from "./protocol-client.js";
 import { DEFAULT_PREAUTH_HANDSHAKE_TIMEOUT_MS } from "./timeouts.js";
@@ -100,12 +101,15 @@ describe("GatewayProtocolClient connect handshake", () => {
       onHello,
     });
     client.start();
-    const connection = connections[0]!;
+    const connection = connections[0];
+    assert(connection);
     receiveConnectChallenge(connection);
 
     await vi.advanceTimersByTimeAsync(DEFAULT_PREAUTH_HANDSHAKE_TIMEOUT_MS);
     expect(connection.close).toHaveBeenCalledWith(4000, "connect timeout");
-    const request = JSON.parse(connection.send.mock.calls[0]![0]) as { id: string };
+    const requestJson = connection.send.mock.calls[0]?.[0];
+    assert(requestJson);
+    const request = JSON.parse(requestJson) as { id: string };
     connection.handlers.message(
       JSON.stringify({ type: "res", id: request.id, ok: true, payload: {} }),
     );
@@ -114,9 +118,12 @@ describe("GatewayProtocolClient connect handshake", () => {
 
     connection.handlers.close(4000, "connect timeout");
     await vi.advanceTimersByTimeAsync(10);
-    const replacement = connections[1]!;
+    const replacement = connections[1];
+    assert(replacement);
     receiveConnectChallenge(replacement);
-    const nextRequest = JSON.parse(replacement.send.mock.calls[0]![0]) as { id: string };
+    const nextRequestJson = replacement.send.mock.calls[0]?.[0];
+    assert(nextRequestJson);
+    const nextRequest = JSON.parse(nextRequestJson) as { id: string };
     replacement.handlers.message(
       JSON.stringify({ type: "res", id: nextRequest.id, ok: true, payload: {} }),
     );
