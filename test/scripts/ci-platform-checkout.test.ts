@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expectDefined } from "@openclaw/normalization-core";
@@ -10,6 +10,8 @@ import {
   readCiCheckoutStep,
   withCiCheckoutFixture,
 } from "./ci-checkout.test-support.js";
+import { renderGitTestClock } from "./ci-git-clock.test-support.js";
+import { runCiGitStep } from "./ci-git-owner.test-support.js";
 
 // Execute both workflow policies against the same owned tree fixture. A leader's
 // exit must not authorize workspace deletion, Git reuse, or final success.
@@ -67,36 +69,10 @@ it.each([
       writeFileSync(path.join(workspace, ".previous-checkout"), "stale\n");
     }
     if (scenario === "recovery") {
-      // Reproduce startup beyond the old wall-clock budget without delaying other consumers.
+      // Startup faults belong to these recovery cases, not all fixture callers.
       writeFileSync(path.join(root, "tree-start-delay-3.json"), "2100");
     }
-    for (const anchor of [
-      "def run_git(",
-      "deadline = time.monotonic() + timeout",
-      "deadline is not None and time.monotonic() >= deadline",
-    ]) {
-      expect(run, `Missing fetch clock source anchor: ${anchor}`).toContain(anchor);
-    }
-    // Only a ready, deliberately stalled tree advances the fetch clock. Real
-    // process startup and teardown retain their independent wall-clock watchdogs.
-    const accelerated = run
-      .replace(/fetch_timeout_seconds = [^\n]+/u, "fetch_timeout_seconds = 2")
-      .replace(
-        "def run_git(",
-        `def fetch_clock():
-    return 2 * sum(name.startswith("fetch-tick-") and name.endswith(".json")
-                   for name in os.listdir(os.environ["TMPDIR"]))
-
-
-def run_git(`,
-      )
-      .replace("deadline = time.monotonic() + timeout", "deadline = fetch_clock() + timeout")
-      .replace(
-        "deadline is not None and time.monotonic() >= deadline",
-        "deadline is not None and fetch_clock() >= deadline",
-      )
-      .replace("kill_at = deadline - cleanup_seconds / 2", "kill_at = time.monotonic()")
-      .replace(/retry_at = time\.monotonic\(\) \+ [^\n]+/u, "retry_at = time.monotonic() + 0.05");
+    const accelerated = renderGitTestClock(run, { realDrain: scenario.startsWith("cancel-") });
     expect(accelerated).not.toBe(run);
     // A broken preflight must never let these negative fixture tests run real Git.
     writeFileSync(
@@ -199,6 +175,40 @@ def run_git(`,
   55_000,
 );
 
+it.skipIf(process.platform === "win32")(
+  "waits for legal slow tree startup before cancellation",
+  async () => {
+    const report = await runCiGitStep({
+      job: "checks-windows",
+      env: { CHECKOUT_KIND: "platform" },
+      fetchResults: ["hang"],
+      scenario: "cancel-SIGTERM",
+      startupDelay: { tree: 4_100 },
+    });
+    expect(report.code, report.output).toBe(143);
+    expect(report.readyAttempts).toEqual([1]);
+    expect(report.fetches).toHaveLength(1);
+  },
+  55_000,
+);
+
+it.skipIf(process.platform === "win32")(
+  "reports owner exit and output instead of a cleanup readiness timeout",
+  async () => {
+    const report = await runCiGitStep({
+      policy: 'print("owner exited before cleanup readiness", flush=True)\nraise SystemExit(23)\n',
+      fetchResults: [],
+      cancelDuringCleanup: true,
+    });
+    expect(report.code).toBe(23);
+    expect(report.cancelledDuringCleanup).toBe(false);
+    expect(report.output).toBe("owner exited before cleanup readiness\n");
+    expect(report.readyAttempts).toEqual([]);
+    expect(report.commands).toEqual([]);
+  },
+  55_000,
+);
+
 it("does not revive an observed-dead fixture instance when its PID is reused", () => {
   const result = spawnSync(
     process.platform === "win32" ? "python" : "python3",
@@ -248,10 +258,7 @@ print("fixture lifetime contract passed")
 it.skipIf(process.platform === "win32")(
   "recognizes terminated POSIX groups without accepting live signal denials",
   () => {
-    const owner = expectDefined(
-      readCiCheckoutStep("checks-windows").run.split("<<'PYTHON'\n")[1]?.split("\nPYTHON")[0],
-      "checkout Python owner",
-    );
+    const owner = readFileSync(".github/actions/git-owner/owner.py", "utf8");
     const result = spawnSync(
       "python3",
       [
