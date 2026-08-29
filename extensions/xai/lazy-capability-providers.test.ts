@@ -69,6 +69,10 @@ const runtimeMocks = vi.hoisted(() => {
   };
 });
 
+vi.mock("openclaw/plugin-sdk/agent-runtime", () => {
+  throw new Error("xAI capability metadata must not load the broad agent runtime");
+});
+
 vi.mock("./image-generation-provider.js", () => ({
   buildXaiImageGenerationProvider: runtimeMocks.buildImageProvider,
 }));

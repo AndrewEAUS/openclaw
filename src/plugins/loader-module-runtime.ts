@@ -1,5 +1,6 @@
 import { isPromiseLike } from "@openclaw/normalization-core/promise-like";
 import { toSafeImportPath } from "../shared/import-specifier.js";
+import { VERSION } from "../version.js";
 import { attachPluginApiFacades } from "./api-facades.js";
 import { isLateCallablePluginApiMethod } from "./api-lifecycle.js";
 import { unwrapDefaultModuleExport } from "./module-export.js";
@@ -202,6 +203,10 @@ export function createLazyPluginRuntime(params: {
   const getRuntimeProperty = (prop: PropertyKey, ...receiver: [] | [unknown]): unknown => {
     if (prop === "state" && !resolvedRuntime) {
       return state;
+    }
+    // Reading product metadata must not initialize the agent and channel runtime graph.
+    if (prop === "version" && !resolvedRuntime) {
+      return VERSION;
     }
     return receiver.length === 0
       ? Reflect.get(resolveRuntime(), prop)
