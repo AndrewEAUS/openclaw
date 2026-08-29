@@ -206,6 +206,12 @@ if (args[0] === "models") {
   process.exit(0);
 }
 if (args[0] === "update") {
+  const help = args.includes("--help");
+  record({ kind: help ? "help" : "plugins", args, authDbPath, configPath, stateDir });
+  if (process.env.QA_FAIL_PLUGIN_SETUP === (help ? "help" : "repair")) {
+    process.stderr.write("plugin fixture rejected: Authorization: Bearer " + "fixture-plugin-secret".repeat(120) + "\\n" + "😀".repeat(1100));
+    process.exit(8);
+  }
   if (args.includes("--help")) {
     process.stdout.write(process.env.QA_LEGACY_PLUGIN_SETUP === "1" ? "Options: --yes" : "Options: --accept-capabilities --yes");
     process.exit(0);
@@ -213,11 +219,6 @@ if (args[0] === "update") {
   if (process.env.QA_LEGACY_PLUGIN_SETUP === "1" && args.includes("--accept-capabilities")) {
     process.stderr.write("unknown option --accept-capabilities");
     process.exit(2);
-  }
-  record({ kind: "plugins", args, authDbPath, configPath, stateDir });
-  if (process.env.QA_FAIL_PLUGIN_SETUP === "1") {
-    process.stderr.write("plugin fixture rejected: Authorization: Bearer fixture-plugin-secret");
-    process.exit(8);
   }
   const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
   delete config.plugins.entries["qa-lab"];
@@ -1597,8 +1598,17 @@ describe("buildQaRuntimeEnv", () => {
       });
       expect(records.at(-1)?.configPath).not.toBe(authConfigPaths[0]);
       expect(records.at(-1)?.fixtureProfiles).toBeUndefined();
-      expect(records.map((record) => record.kind)).toEqual(["auth", "auth", "plugins", "gateway"]);
+      expect(records.map((record) => record.kind)).toEqual([
+        "auth",
+        "auth",
+        "help",
+        "plugins",
+        "gateway",
+      ]);
       expect(records[2]).toMatchObject({
+        args: ["update", "repair", "--help"],
+      });
+      expect(records[3]).toMatchObject({
         args: [
           "update",
           "repair",
@@ -1663,37 +1673,58 @@ describe("buildQaRuntimeEnv", () => {
     },
   );
 
-  it("blocks packaged gateway spawn when candidate plugin setup fails", async () => {
-    const fixtureRoot = await tempDirs.makeTempDir("qa-packaged-plugins-fail-");
-    const tempParentDir = path.join(fixtureRoot, "gateway-temp");
-    const recordPath = path.join(fixtureRoot, "commands.jsonl");
-    const fixturePath = await writePackagedGatewayFixture(fixtureRoot);
-    await mkdir(tempParentDir);
-    const owner = ownGateway();
-    const error = await owner
-      .start({
-        repoRoot: process.cwd(),
-        command: {
-          executablePath: process.execPath,
-          argsPrefix: [fixturePath],
-          tempParentDir,
-          usePackagedPlugins: true,
-        },
-        providerMode: "mock-openai",
-        transportBaseUrl: "http://127.0.0.1:43123",
-        runtimeEnvPatch: { QA_RECORD_PATH: recordPath, QA_FAIL_PLUGIN_SETUP: "1" },
-      })
-      .catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(Error);
-    if (!(error instanceof Error)) {
-      throw new Error("expected package plugin setup error");
-    }
-    expect(error.message).toContain("installed package plugin setup failed: OpenClaw CLI exited 8");
-    expect(error.message).not.toContain("fixture-plugin-secret");
-    expect(String(error.cause)).not.toContain("fixture-plugin-secret");
-    const records = await readJsonLines(recordPath);
-    expect(records.map((record) => record.kind)).toEqual(["auth", "auth", "plugins"]);
-  });
+  it.each(["help", "repair"])(
+    "blocks packaged gateway spawn when candidate plugin %s fails",
+    async (command) => {
+      const fixtureRoot = await tempDirs.makeTempDir("qa-packaged-plugins-fail-");
+      const tempParentDir = path.join(fixtureRoot, "gateway-temp");
+      const recordPath = path.join(fixtureRoot, "commands.jsonl");
+      const fixturePath = await writePackagedGatewayFixture(fixtureRoot);
+      await mkdir(tempParentDir);
+      const owner = ownGateway();
+      const error = await owner
+        .start({
+          repoRoot: process.cwd(),
+          command: {
+            executablePath: process.execPath,
+            argsPrefix: [fixturePath],
+            tempParentDir,
+            usePackagedPlugins: true,
+          },
+          providerMode: "mock-openai",
+          transportBaseUrl: "http://127.0.0.1:43123",
+          runtimeEnvPatch: { QA_RECORD_PATH: recordPath, QA_FAIL_PLUGIN_SETUP: command },
+        })
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(Error);
+      if (!(error instanceof Error)) {
+        throw new Error("expected package plugin setup error");
+      }
+      const prefix = "installed package plugin setup failed: ";
+      expect(error.message).toContain(
+        `${prefix}OpenClaw CLI exited 8: plugin fixture rejected: Authorization: Bearer <redacted>\n😀`,
+      );
+      expect(error.message).not.toContain("fixture-plugin-secret");
+      expect(error.cause).toBeInstanceOf(Error);
+      if (!(error.cause instanceof Error)) {
+        throw new Error("expected sanitized bootstrap cause");
+      }
+      expect(error.cause.cause).toBeUndefined();
+      expect(error.cause.message.length).toBeLessThanOrEqual(prefix.length + 2_048);
+      expect(error.cause.message.length).toBeGreaterThanOrEqual(prefix.length + 2_047);
+      expect(error.cause.message).not.toMatch(
+        /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u,
+      );
+      expect(error.cause.message).not.toContain("fixture-plugin-secret");
+      const records = await readJsonLines(recordPath);
+      expect(records.map((record) => record.kind)).toEqual([
+        "auth",
+        "auth",
+        "help",
+        ...(command === "repair" ? ["plugins"] : []),
+      ]);
+    },
+  );
 
   it("blocks packaged gateway spawn when candidate auth bootstrap fails", async () => {
     const fixtureRoot = await tempDirs.makeTempDir("qa-packaged-auth-fail-");

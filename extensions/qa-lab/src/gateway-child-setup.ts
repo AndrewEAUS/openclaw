@@ -119,35 +119,45 @@ async function stageQaPackagedMockAuthProfiles(params: {
   providers: readonly string[];
 }): Promise<void> {
   for (const provider of uniqueStrings(params.providers)) {
-    try {
-      await runQaGatewayCliCommand({
-        executablePath: params.command.executablePath,
-        argsPrefix: params.command.argsPrefix ?? [],
-        args: [
-          "models",
-          "auth",
-          "--agent",
-          "qa",
-          "paste-api-key",
-          "--provider",
-          provider,
-          "--profile-id",
-          buildQaMockProfileId(provider),
-        ],
-        cwd: params.command.cwd ?? params.cwd,
-        env: { ...params.env, OPENCLAW_CONFIG_PATH: params.configPath },
-        stdin: `${createQaPackagedMockApiKey()}\n`,
-      });
-    } catch (error) {
-      const errorMessage = toErrorObject(error, "installed package auth command failed").message;
-      const details = sliceUtf16Safe(
-        redactQaGatewayDebugText(errorMessage),
-        0,
-        QA_PACKAGE_BOOTSTRAP_FAILURE_MAX_CHARS,
-      );
-      // oxlint-disable-next-line preserve-caught-error -- Candidate CLI errors can contain the submitted API key; only the redacted message crosses this boundary.
-      throw new Error(`installed package mock auth bootstrap failed for ${provider}: ${details}`);
-    }
+    await runQaPackagedBootstrapCommand({
+      executablePath: params.command.executablePath,
+      argsPrefix: params.command.argsPrefix ?? [],
+      args: [
+        "models",
+        "auth",
+        "--agent",
+        "qa",
+        "paste-api-key",
+        "--provider",
+        provider,
+        "--profile-id",
+        buildQaMockProfileId(provider),
+      ],
+      cwd: params.command.cwd ?? params.cwd,
+      env: { ...params.env, OPENCLAW_CONFIG_PATH: params.configPath },
+      stdin: `${createQaPackagedMockApiKey()}\n`,
+      failureMessage: `installed package mock auth bootstrap failed for ${provider}`,
+      fallbackMessage: "installed package auth command failed",
+    });
+  }
+}
+
+async function runQaPackagedBootstrapCommand(
+  params: Parameters<typeof runQaGatewayCliCommand>[0] & {
+    failureMessage: string;
+    fallbackMessage: string;
+  },
+): Promise<string> {
+  try {
+    return await runQaGatewayCliCommand(params);
+  } catch (error) {
+    const details = sliceUtf16Safe(
+      redactQaGatewayDebugText(toErrorObject(error, params.fallbackMessage).message),
+      0,
+      QA_PACKAGE_BOOTSTRAP_FAILURE_MAX_CHARS,
+    );
+    // oxlint-disable-next-line preserve-caught-error -- Candidate CLI errors can contain credentials; only the bounded redacted message crosses this boundary, never the raw cause.
+    throw new Error(`${params.failureMessage}: ${details}`);
   }
 }
 
@@ -426,37 +436,29 @@ export async function prepareQaGatewayChild(
           packagedMockAuthStaged = true;
         }
         if (usesPackagedCandidate && gatewayCommand) {
-          try {
-            // The separate onboarding smoke cannot prepare this child's state.
-            // Converge every freshly written config; a new-port retry can otherwise
-            // restore plugin entries the candidate removed before verify-only startup.
-            const command = {
-              executablePath: gatewayCommand.executablePath,
-              argsPrefix: gatewayCommand.argsPrefix ?? [],
-              cwd: gatewayCwd,
-              env,
-            };
-            // Published candidates such as 2026.7.1-2 predate capability consent.
-            const help = await runQaGatewayCliCommand({
-              ...command,
-              args: ["update", "repair", "--help"],
-            });
-            const consentArgs = help.includes("--accept-capabilities")
-              ? ["--accept-capabilities"]
-              : [];
-            await runQaGatewayCliCommand({
-              ...command,
-              args: ["update", "repair", ...consentArgs, "--yes", "--no-restart", "--json"],
-            });
-          } catch (error) {
-            const details = sliceUtf16Safe(
-              redactQaGatewayDebugText(toErrorObject(error, "plugin setup failed").message),
-              0,
-              QA_PACKAGE_BOOTSTRAP_FAILURE_MAX_CHARS,
-            );
-            // oxlint-disable-next-line preserve-caught-error -- Candidate output can include credentials; retain only the bounded redacted diagnostic.
-            throw new Error(`installed package plugin setup failed: ${details}`);
-          }
+          // The separate onboarding smoke cannot prepare this child's state.
+          // Converge every freshly written config; a new-port retry can otherwise
+          // restore plugin entries the candidate removed before verify-only startup.
+          const command = {
+            executablePath: gatewayCommand.executablePath,
+            argsPrefix: gatewayCommand.argsPrefix ?? [],
+            cwd: gatewayCwd,
+            env,
+            failureMessage: "installed package plugin setup failed",
+            fallbackMessage: "plugin setup failed",
+          };
+          // Published candidates such as 2026.7.1-2 predate capability consent.
+          const help = await runQaPackagedBootstrapCommand({
+            ...command,
+            args: ["update", "repair", "--help"],
+          });
+          const consentArgs = help.includes("--accept-capabilities")
+            ? ["--accept-capabilities"]
+            : [];
+          await runQaPackagedBootstrapCommand({
+            ...command,
+            args: ["update", "repair", ...consentArgs, "--yes", "--no-restart", "--json"],
+          });
         }
       }
       if (!env) {
