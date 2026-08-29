@@ -245,6 +245,10 @@ type GatewayKernelContext = {
   cron: GatewayCronServiceContract;
   cronStorePath: string;
   getRuntimeConfig: () => OpenClawConfig;
+  /** Plugin SDK module copies must dispatch through the host's published runtime. */
+  loadInternalAgentTurnFacade: () => Promise<
+    typeof import("../agent-turn/internal-facade.runtime.js")
+  >;
   /** Prepared listener certificate pin; undefined when Gateway TLS is disabled. */
   gatewayTlsFingerprint?: string;
   sessionCompanion?: import("../session-companion.js").SessionCompanionService;

@@ -10,6 +10,7 @@ type HandshakeConnection = {
 
 function createHandshakeClient(
   buildConnectPlan: () => Record<string, never> | Promise<Record<string, never>> = () => ({}),
+  options: { deferClose?: boolean; onHello?: () => void } = {},
 ) {
   const connections: HandshakeConnection[] = [];
   let nextRequestId = 0;
@@ -19,7 +20,9 @@ function createHandshakeClient(
       const send = vi.fn<(data: string) => void>();
       const close = vi.fn<(code?: number, reason?: string) => void>((code, reason) => {
         open = false;
-        handlers.close(code ?? 1000, reason ?? "");
+        if (!options.deferClose) {
+          handlers.close(code ?? 1000, reason ?? "");
+        }
       });
       connections.push({ handlers, send, close });
       return { isOpen: () => open, send, close };
@@ -27,6 +30,7 @@ function createHandshakeClient(
     createRequestId: () => `request-${++nextRequestId}`,
     buildConnectPlan,
     buildConnectParams: (plan) => plan,
+    onHello: options.onHello,
     resolveClose: () => ({ retry: true, notify: true }),
     handshake: { mode: "require-challenge", timeoutMs: 100 },
     reconnect: { initialMs: 10, multiplier: 2, maxMs: 100 },
@@ -85,6 +89,40 @@ describe("GatewayProtocolClient connect handshake", () => {
       challengeTs: 1_700_000_000_123,
       generation: 1,
     });
+    client.stop();
+  });
+
+  it("does not report readiness for a hello received after connect timeout", async () => {
+    vi.useFakeTimers();
+    const onHello = vi.fn();
+    const { client, connections } = createHandshakeClient(() => ({}), {
+      deferClose: true,
+      onHello,
+    });
+    client.start();
+    const connection = connections[0]!;
+    receiveConnectChallenge(connection);
+
+    await vi.advanceTimersByTimeAsync(DEFAULT_PREAUTH_HANDSHAKE_TIMEOUT_MS);
+    expect(connection.close).toHaveBeenCalledWith(4000, "connect timeout");
+    const request = JSON.parse(connection.send.mock.calls[0]![0]) as { id: string };
+    connection.handlers.message(
+      JSON.stringify({ type: "res", id: request.id, ok: true, payload: {} }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onHello).not.toHaveBeenCalled();
+
+    connection.handlers.close(4000, "connect timeout");
+    await vi.advanceTimersByTimeAsync(10);
+    const replacement = connections[1]!;
+    receiveConnectChallenge(replacement);
+    const nextRequest = JSON.parse(replacement.send.mock.calls[0]![0]) as { id: string };
+    replacement.handlers.message(
+      JSON.stringify({ type: "res", id: nextRequest.id, ok: true, payload: {} }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onHello).toHaveBeenCalledOnce();
+    expect(client.connected).toBe(true);
     client.stop();
   });
 

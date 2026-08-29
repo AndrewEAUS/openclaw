@@ -13,6 +13,8 @@ function createContext(handlers: GatewayRequestHandlers): GatewayRequestContext 
   return {
     deps: {},
     getRuntimeConfig: () => ({}),
+    loadInternalAgentTurnFacade: () =>
+      import("../../../gateway/agent-turn/internal-facade.runtime.js"),
     getGatewayMethodRegistry: () => createRegistry(handlers),
     logGateway: {
       warn: vi.fn(),

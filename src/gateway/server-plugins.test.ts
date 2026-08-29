@@ -276,7 +276,10 @@ function createTestLog() {
 }
 
 function createTestContext(label: string): GatewayRequestContext {
-  return { label } as unknown as GatewayRequestContext;
+  return {
+    label,
+    loadInternalAgentTurnFacade: () => import("./agent-turn/internal-facade.runtime.js"),
+  } as unknown as GatewayRequestContext;
 }
 
 const requireRecord = createRequireRecord("record", "expected-label-object-capitalized");

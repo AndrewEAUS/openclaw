@@ -52,6 +52,7 @@ function createTestContext(label: string, cfg: OpenClawConfig): GatewayRequestCo
   return {
     label,
     getRuntimeConfig: () => cfg,
+    loadInternalAgentTurnFacade: () => import("./agent-turn/internal-facade.runtime.js"),
   } as unknown as GatewayRequestContext;
 }
 

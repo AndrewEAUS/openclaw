@@ -36,6 +36,7 @@ function createContext(): GatewayRequestContext {
   return {
     dedupe: new Map(),
     getRuntimeConfig: () => ({}),
+    loadInternalAgentTurnFacade: () => import("./agent-turn/internal-facade.runtime.js"),
     logGateway: { error: vi.fn(), warn: vi.fn() },
   } as unknown as GatewayRequestContext;
 }
@@ -114,6 +115,37 @@ describe("typed in-process agent authorization", () => {
     startTurn.mockReset();
     waitForTurn.mockReset();
   });
+
+  it.each(["agent", "agent.wait"] as const)(
+    "waits for the host-owned runtime before dispatching %s",
+    async (method) => {
+      const context = createContext();
+      const hostRuntime =
+        createDeferredCore<typeof import("./agent-turn/internal-facade.runtime.js")>();
+      context.loadInternalAgentTurnFacade = vi.fn(() => hostRuntime.promise);
+      const result = { runId: "host-owned-run", status: "ok" };
+      startTurn.mockImplementation(async ({ io }) => {
+        io.emitAcceptance([true, result, undefined]);
+      });
+      waitForTurn.mockResolvedValue(result);
+
+      const dispatched = dispatchScopedMethod({
+        client: createOperatorClient({ profileId: "writer", scopes: ["operator.write"] }),
+        context,
+        method,
+        params:
+          method === "agent"
+            ? { message: "continue the parent", idempotencyKey: "host-owned-run" }
+            : { runId: "host-owned-run" },
+      });
+      await vi.waitFor(() => expect(context.loadInternalAgentTurnFacade).toHaveBeenCalledOnce());
+      expect(startTurn).not.toHaveBeenCalled();
+      expect(waitForTurn).not.toHaveBeenCalled();
+
+      hostRuntime.resolve(await import("./agent-turn/internal-facade.runtime.js"));
+      await expect(dispatched).resolves.toEqual(result);
+    },
+  );
 
   it("preserves verified operator identity and never widens a synthetic tool caller's scopes", async () => {
     const owner = createOperatorClient({

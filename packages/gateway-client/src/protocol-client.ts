@@ -340,7 +340,9 @@ export class GatewayProtocolClient<TPlan> {
     this.connectRequestSent = true;
     void this.request<HelloOk>("connect", this.opts.buildConnectParams(plan))
       .then((hello) => {
-        if (!this.isActive(socket, generation)) {
+        // A timed-out socket can receive a buffered hello before its close event.
+        // Only an open connection may publish readiness; close still owns reconnect.
+        if (!this.isActive(socket, generation) || !socket.isOpen()) {
           return;
         }
         this.helloReceived = true;
