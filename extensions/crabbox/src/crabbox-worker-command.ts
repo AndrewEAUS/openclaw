@@ -1,9 +1,6 @@
 import { WorkerProviderError } from "openclaw/plugin-sdk/plugin-entry";
 import type { SpawnResult } from "openclaw/plugin-sdk/process-runtime";
-import {
-  crabboxCommandError,
-  permanentCrabboxCommandError,
-} from "./crabbox-worker-command-error.js";
+import { crabboxCommandError } from "./crabbox-worker-command-error.js";
 import { CRABBOX_LIFECYCLE_TIMEOUT_MS } from "./crabbox-worker-timeouts.js";
 
 const MAX_OUTPUT_BYTES = 64 * 1024;
@@ -57,12 +54,6 @@ export function provisionProfileError(result: SpawnResult): WorkerProviderError 
     return new WorkerProviderError(
       "Crabbox 0.41.1 or newer with fixed lease ID support is required",
     );
-  }
-  if (
-    /\blease_id_conflict\b/u.test(output) &&
-    !/\bretry after provider inventory converges\b/iu.test(output)
-  ) {
-    return permanentCrabboxCommandError("warmup", result);
   }
   if (result.code !== 2) {
     return undefined;
