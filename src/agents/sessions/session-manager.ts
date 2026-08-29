@@ -9,12 +9,13 @@ import {
   loadTranscriptEventsSync,
   type SessionTranscriptRuntimeTarget,
 } from "../../config/sessions/session-accessor.js";
-import { readSessionTranscriptBoundedActiveContextCore } from "../../config/sessions/session-accessor.sqlite-active-events.js";
+import { readSessionTranscriptBoundedActiveContextCore } from "../../config/sessions/session-accessor.sqlite-active-context.js";
 import { CURRENT_SESSION_VERSION } from "../../config/sessions/version.js";
 import type { Message } from "../../llm/types.js";
 import type { BashExecutionMessage, CustomMessage } from "./messages.js";
 import { SessionManagerBranching } from "./session-manager-branching.js";
 import type {
+  SessionManagerBoundedContext,
   SessionManagerBoundedContextLimits,
   SessionManagerPersistenceTarget,
 } from "./session-manager-core.js";
@@ -55,10 +56,7 @@ export class SessionManager extends SessionManagerBranching {
     cwd: string,
     persistenceTarget?: SessionManagerPersistenceTarget,
     loadedEntries?: FileEntry[],
-    boundedContext?: {
-      boundaryCount: number;
-      limits: SessionManagerBoundedContextLimits;
-    },
+    boundedContext?: SessionManagerBoundedContext,
   ) {
     super(cwd, persistenceTarget, loadedEntries, boundedContext);
   }
@@ -114,7 +112,7 @@ export class SessionManager extends SessionManagerBranching {
       (entry) => typeof entry === "object" && entry !== null && entry.type === "session",
     );
     return new SessionManager(cwd ?? header?.cwd ?? process.cwd(), target, entries, {
-      boundaryCount: context.boundaryCount,
+      ...context,
       limits,
     });
   }
